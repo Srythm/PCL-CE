@@ -9,7 +9,6 @@ using PCL.Core.Utils;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using System.Net;
 using System.Threading;
@@ -71,6 +70,8 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
     /// </summary>
     public static string? CurrentUserName { get; private set; }
 
+    public static EasyPlayerInfo? CurrentHostInfo => _LobbyController.ScfClientEntity?.HostInfo;
+
     #region UI Events
 
     /// <summary>
@@ -129,12 +130,6 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
         }
     }
 
-    private static bool _IsEasyTierCoreFileNotExist() =>
-        !File.Exists(Path.Combine(EasyTierMetadata.EasyTierFilePath, "easytier-core.exe")) ||
-        !File.Exists(Path.Combine(EasyTierMetadata.EasyTierFilePath, "Packet.dll")) ||
-        !File.Exists(Path.Combine(EasyTierMetadata.EasyTierFilePath, "easytier-cli.exe"));
-
-
     public static async Task InitializeAsync()
     {
         if (_isStopping || CurrentState is not (LobbyState.Idle or LobbyState.Error))
@@ -145,7 +140,7 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
         _SetState(LobbyState.Initializing);
         try
         {
-            if (_IsEasyTierCoreFileNotExist())
+            if (!EasyTierMetadata.IsInstalled)
             {
                 LogWrapper.Info("LobbyService", "EasyTier not found, starting download.");
                 OnNeedDownloadEasyTier?.Invoke();
@@ -162,15 +157,22 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
                 if (!string.IsNullOrWhiteSpace(naidRefreshToken))
                 {
                     var expTime = States.Link.NaidRefreshExpireTime;
-                    if (!string.IsNullOrWhiteSpace(expTime) &&
-                        Convert.ToDateTime(expTime).CompareTo(DateTime.Now) < 0)
+                    if (DateTime.TryParse(expTime, out var expireAt) && expireAt < DateTime.Now)
                     {
                         States.Link.NaidRefreshToken = string.Empty;
+                        NatayarkProfileManager.ResetProfile();
                         HintWrapper.Show(Lang.Text("Tools.GameLink.Natayark.TokenExpired"), HintTheme.Error);
                     }
                     else
                     {
-                        await NatayarkProfileManager.GetNaidDataAsync(naidRefreshToken, true).ConfigureAwait(false);
+                        try
+                        {
+                            await NatayarkProfileManager.GetNaidDataAsync(naidRefreshToken, true).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            LogWrapper.Warn(ex, "LobbyService", "刷新 Natayark 登录信息失败，需要重新登录");
+                        }
                     }
                 }
             }
@@ -390,7 +392,7 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
 
             var currentMachineIds = new HashSet<string>(Players.Select(p => p.MachineId));
             var newMachineIds = new HashSet<string>(players.Select(p => p.MachineId));
-            
+
             if (currentMachineIds.SetEquals(newMachineIds))
             {
                 LogWrapper.Debug("Player list has not changed");
@@ -661,7 +663,7 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
 
     private static async Task _RunInUiAsync(Action action)
     {
-        if (PlatformServices.UiDispatcher is { } dispatcher)
+        if (ApplicationRuntime.GetService<IUiDispatcher>() is { } dispatcher)
             await dispatcher.InvokeAsync(action);
     }
 }

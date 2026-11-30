@@ -8,9 +8,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -63,22 +63,21 @@ public class EasyTierEntity
         _scfPort = scfPort;
         State = EtState.Stopped;
 
-        var existEntities = Process.GetProcessesByName("easytier-core");
+        var existEntities = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(EasyTierMetadata.Package.CoreFileName));
         foreach (var entity in existEntities)
         {
             LogWrapper.Warn("EasyTier", $"Find exist EasyTier Entity, may affect something: {entity.Id}");
         }
 
-        LogWrapper.Info("EasyTier", $"EasyTier folder path: {EasyTierMetadata.EasyTierFilePath}");
+        LogWrapper.Info("EasyTier", $"EasyTier folder path: {EasyTierMetadata.InstallRoot}");
 
-        if (!(File.Exists($"{EasyTierMetadata.EasyTierFilePath}\\easytier-core.exe") &&
-              File.Exists($"{EasyTierMetadata.EasyTierFilePath}\\easytier-cli.exe") &&
-              File.Exists($"{EasyTierMetadata.EasyTierFilePath}\\Packet.dll")))
+        if (!EasyTierMetadata.IsInstalled)
         {
             LogWrapper.Error("EasyTier", "EasyTier was broken.");
-
             throw new FileNotFoundException("EasyTier was broken.");
         }
+
+        EasyTierMetadata.EnsureExecutable();
 
         State = EtState.Ready;
 
@@ -157,13 +156,15 @@ public class EasyTierEntity
             EnableRaisingEvents = true,
             StartInfo = new ProcessStartInfo
             {
-                FileName = Path.Combine(EasyTierMetadata.EasyTierFilePath, "easytier-core.exe"),
-                WorkingDirectory = EasyTierMetadata.EasyTierFilePath,
-                WindowStyle = ProcessWindowStyle.Hidden,
+                FileName = EasyTierMetadata.CorePath,
+                WorkingDirectory = EasyTierMetadata.InstallRoot,
                 CreateNoWindow = true,
                 UseShellExecute = false
             }
         };
+
+        if (EasyTierMetadata.Package.IsWindows)
+            process.StartInfo.WindowStyle = ProcessWindowStyle.Hidden;
 
         var args = new ArgumentsBuilder();
 
@@ -288,44 +289,13 @@ public class EasyTierEntity
     public async Task<int> AddPortForwardAsync(string targetIp, int targetPort, CancellationToken ct = default)
     {
         var localPort = NetworkHelper.NewTcpPort();
-        using var cliProcess = new Process();
-        cliProcess.StartInfo = new ProcessStartInfo
-        {
-            FileName = $"{EasyTierMetadata.EasyTierFilePath}\\easytier-cli.exe",
-            WorkingDirectory = EasyTierMetadata.EasyTierFilePath,
-            ErrorDialog = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            StandardInputEncoding = Encoding.UTF8
-        };
         var destination = new IPEndPoint(IPAddress.Parse(targetIp), targetPort);
         foreach (var protocol in new[] { "tcp", "udp" })
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            cliProcess.StartInfo.Arguments =
-                $"--rpc-portal 127.0.0.1:{_rpcPort} port-forward add {protocol} 127.0.0.1:{localPort} {destination}";
-            cliProcess.Start();
-            try
-            {
-                await Task.WhenAll(
-                    cliProcess.StandardOutput.ReadToEndAsync(timeout.Token),
-                    cliProcess.StandardError.ReadToEndAsync(timeout.Token),
-                    cliProcess.WaitForExitAsync(timeout.Token)).ConfigureAwait(false);
-            }
-            finally
-            {
-                if (!cliProcess.HasExited)
-                    cliProcess.Kill(true);
-            }
-
-            if (cliProcess.ExitCode != 0)
+            var result = await EasyTierCli.RunAsync(
+                $"--rpc-portal 127.0.0.1:{_rpcPort} port-forward add {protocol} 127.0.0.1:{localPort} {destination}",
+                TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+            if (result.ExitCode != 0)
                 throw new InvalidOperationException("EasyTier could not create a local port forward.");
         }
 
@@ -336,39 +306,11 @@ public class EasyTierEntity
     {
         while (State != EtState.Stopped && Config.Link.EnableCliOutput)
         {
-            using var cliProcess = new Process();
-            cliProcess.StartInfo = new ProcessStartInfo
-            {
-                FileName = $"{EasyTierMetadata.EasyTierFilePath}\\easytier-cli.exe",
-                WorkingDirectory = EasyTierMetadata.EasyTierFilePath,
-                Arguments = $"--rpc-portal 127.0.0.1:{_rpcPort} peer",
-                ErrorDialog = false,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                RedirectStandardInput = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-                StandardInputEncoding = Encoding.UTF8
-            };
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(5000));
-        
             try
             {
-                cliProcess.Start();
-                cliProcess.StandardInput.Close();
-
-                var stdOut = await cliProcess.StandardOutput.ReadToEndAsync(cts.Token).ConfigureAwait(false);
-                var stdErr = await cliProcess.StandardError.ReadToEndAsync(cts.Token).ConfigureAwait(false);
-
-                await cliProcess.WaitForExitAsync(cts.Token).ConfigureAwait(false);
-                
-                var output = stdOut + stdErr;
-                
-                LogWrapper.Info("EasyTier Cli Debug", "EasyTier Cli 抽样输出: \n" + output);
+                var result = await EasyTierCli.RunAsync(
+                    $"--rpc-portal 127.0.0.1:{_rpcPort} peer", TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                LogWrapper.Info("EasyTier Cli Debug", "EasyTier Cli 抽样输出: \n" + result.Output);
             }
             catch (Exception e)
             {
@@ -378,44 +320,17 @@ public class EasyTierEntity
             await Task.Delay(30000);
         }
     }
-    
+
     /// <exception cref="ArgumentException">Thrown if host is duplicated.</exception>
     private async Task<EtPlayerList> _GetPlayersAsync(CancellationToken ct)
     {
-        using var cliProcess = new Process();
-        cliProcess.StartInfo = new ProcessStartInfo
-        {
-            FileName = $"{EasyTierMetadata.EasyTierFilePath}\\easytier-cli.exe",
-            WorkingDirectory = EasyTierMetadata.EasyTierFilePath,
-            Arguments = $"--rpc-portal 127.0.0.1:{_rpcPort} -o json peer",
-            ErrorDialog = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            StandardInputEncoding = Encoding.UTF8
-        };
-        cliProcess.EnableRaisingEvents = true;
-
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(5));
-
         try
         {
-            LogWrapper.Debug("Et Cli", "Trying to get player info.");
+            var result = await EasyTierCli.RunAsync(
+                $"--rpc-portal 127.0.0.1:{_rpcPort} -o json peer", TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+            if (result.ExitCode != 0) return new EtPlayerList(null, null);
 
-            cliProcess.Start();
-            cliProcess.StandardInput.Close();
-
-            var stdOut = await cliProcess.StandardOutput.ReadToEndAsync(cts.Token).ConfigureAwait(false);
-            await cliProcess.StandardError.ReadToEndAsync(cts.Token).ConfigureAwait(false);
-            await cliProcess.WaitForExitAsync(cts.Token).ConfigureAwait(false);
-
-            if (JsonCompat.ParseNode(stdOut) is not JsonArray jArray)
+            if (JsonCompat.ParseNode(result.StandardOutput) is not JsonArray jArray)
             {
                 return new EtPlayerList(null, null);
             }
@@ -456,17 +371,12 @@ public class EasyTierEntity
 
             LogWrapper.Debug("Et Cli", "Return from GetPlayersAsync().");
 
-            var result = host is null ? players : [host, .. players];
-
-            return new EtPlayerList(result, host, hasDirectHost);
+            var resultPlayers = host is null ? players : [host, .. players];
+            return new EtPlayerList(resultPlayers, host, hasDirectHost);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
-        }
-        catch (OperationCanceledException)
-        {
-            return new EtPlayerList(null, null);
         }
         catch (ArgumentException)
         {
@@ -477,11 +387,6 @@ public class EasyTierEntity
             LogWrapper.Warn("EasyTier", "Failed to get EasyTier player list info.");
             return new EtPlayerList(null, null);
         }
-        finally
-        {
-            if (cts.IsCancellationRequested && !cliProcess.HasExited)
-                cliProcess.Kill(true);
-        }
     }
 
     private static EasyPlayerInfo _ConvertPeerToPlayer(ETPeerInfo info)
@@ -491,8 +396,15 @@ public class EasyTierEntity
             IsHost = info.Hostname.StartsWith("scaffolding-mc-server", StringComparison.Ordinal),
             HostName = info.Hostname,
             Ip = info.Ipv4,
-            Ping = Math.Round(Convert.ToDouble(info.Ping != "-" ? info.Ping : "0")),
-            Loss = Math.Round(Convert.ToDouble(info.Loss != "-" ? info.Loss.Replace("%", "") : "0")),
+            Way = info.Cost switch
+            {
+                "Local" => ConnectionWay.Local,
+                "p2p" => ConnectionWay.P2P,
+                "relay" => ConnectionWay.Relay,
+                _ => ConnectionWay.Unknown
+            },
+            Ping = Math.Round(Convert.ToDouble(info.Ping != "-" ? info.Ping : "0", CultureInfo.InvariantCulture)),
+            Loss = Math.Round(Convert.ToDouble(info.Loss != "-" ? info.Loss.Replace("%", "") : "0", CultureInfo.InvariantCulture)),
             NatType = info.NatType,
             EasyTierVer = info.ETVersion
         };

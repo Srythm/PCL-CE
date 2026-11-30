@@ -1,4 +1,5 @@
 using PCL.Core.App.Configuration;
+using PCL.Core.UI.Theme;
 
 namespace PCL.Core.App;
 
@@ -60,6 +61,7 @@ public static partial class Config
     {
         [ConfigItem<bool>("SystemDebugMode", false)] public partial bool Enabled { get; set; }
         [ConfigItem<int>("SystemDebugAnim", 9)] public partial int AnimationSpeed { get; set; }
+        [ConfigItem<int>("SystemDebugLinuxProtocol", 0)] public partial int LinuxProtocol { get; set; }
         [ConfigItem<bool>("SystemDebugDelay", false)] public partial bool AddRandomDelay { get; set; }
         [ConfigItem<bool>("SystemDebugSkipCopy", false)] public partial bool DontCopy { get; set; }
         [ConfigItem<bool>("SystemDebugAllowRestrictedFeature", false)] public partial bool AllowRestrictedFeature { get; set; }
@@ -187,11 +189,6 @@ public static partial class Config
     [ConfigGroup("Preference")] partial class PreferenceConfigGroup
     {
         /// <summary>
-        /// 启动时显示 Logo。
-        /// </summary>
-        [ConfigItem<bool>("UiLauncherLogo", true, ConfigSource.Local)] public partial bool ShowStartupLogo { get; set; }
-
-        /// <summary>
         /// 锁定窗口大小。
         /// </summary>
         [ConfigItem<bool>("UiLockWindowSize", false)] public partial bool LockWindowSize { get; set; }
@@ -205,6 +202,11 @@ public static partial class Config
         /// 标题内容类型。
         /// </summary>
         [ConfigItem<LauncherTitleType>("UiLogoType", LauncherTitleType.Default, ConfigSource.Local)] public partial LauncherTitleType WindowTitleType { get; set; }
+
+        /// <summary>
+        /// macOS 标题栏样式。
+        /// </summary>
+        [ConfigItem<int>("UiMacTitleBarStyle", 0, ConfigSource.Local)] public partial int MacTitleBarStyle { get; set; }
 
         /// <summary>
         /// 窗口标题文本。
@@ -278,24 +280,36 @@ public static partial class Config
             [ConfigItem<int>("UiLauncherTransparent", 600, ConfigSource.Local)] public partial int WindowOpacity { get; set; }
 
             /// <summary>
-            /// 自定义主题：色相 (H)。
+            /// 自定义主题：色相 (H)。旧版全局自定义参数，仅在新配置缺失时作为回退。
             /// </summary>
             [ConfigItem<int>("UiLauncherHue", 180, ConfigSource.Local)] public partial int WindowHue { get; set; }
 
             /// <summary>
-            /// 自定义主题：饱和度 (S)。
+            /// 自定义主题：饱和度 (S)。旧版全局自定义参数，仅在新配置缺失时作为回退。
             /// </summary>
             [ConfigItem<int>("UiLauncherSat", 80, ConfigSource.Local)] public partial int WindowSat { get; set; }
 
             /// <summary>
-            /// 自定义主题：明度 (L)。
+            /// 自定义主题：明度 (L)。旧版全局自定义参数，仅在新配置缺失时作为回退。
             /// </summary>
             [ConfigItem<int>("UiLauncherLight", 20, ConfigSource.Local)] public partial int WindowLight { get; set; }
 
             /// <summary>
-            /// 自定义主题：色相渐变。
+            /// 自定义主题：顶栏渐变幅度。旧版全局自定义参数，仅在新配置缺失时作为回退。
             /// </summary>
             [ConfigItem<int>("UiLauncherDelta", 90, ConfigSource.Local)] public partial int WindowDelta { get; set; }
+
+            /// <summary>
+            /// 浅色模式的自定义主题颜色。
+            /// </summary>
+            [AnyConfigItem<ThemeCustomColor>("UiLightThemeCustom", ConfigSource.Local)]
+            public partial ThemeCustomColor LightCustom { get; set; }
+
+            /// <summary>
+            /// 深色模式的自定义主题颜色。
+            /// </summary>
+            [AnyConfigItem<ThemeCustomColor>("UiDarkThemeCustom", ConfigSource.Local)]
+            public partial ThemeCustomColor DarkCustom { get; set; }
 
             /// <summary>
             /// 传说中的主题选择，但是没卵用。
@@ -337,6 +351,11 @@ public static partial class Config
             /// 视频自动暂停。
             /// </summary>
             [ConfigItem<bool>("UiAutoPauseVideo", true, ConfigSource.Local)] public partial bool AutoPauseVideo { get; set; }
+
+            /// <summary>
+            /// FFmpeg 可执行文件路径；留空时自动检测。
+            /// </summary>
+            [ConfigItem<string>("UiBackgroundFfmpegPath", "", ConfigSource.Local)] public partial string FfmpegPath { get; set; }
         }
 
         /// <summary>
@@ -353,16 +372,6 @@ public static partial class Config
             /// 模糊半径。
             /// </summary>
             [ConfigItem<int>("UiBlurValue", 16, ConfigSource.Local)] public partial int Radius { get; set; }
-
-            /// <summary>
-            /// 采样率。
-            /// </summary>
-            [ConfigItem<int>("UiBlurSamplingRate", 70, ConfigSource.Local)] public partial int SamplingRate { get; set; }
-
-            /// <summary>
-            /// 模糊方法。
-            /// </summary>
-            [ConfigItem<int>("UiBlurType", 0, ConfigSource.Local)] public partial int KernelType { get; set; }
         }
 
         /// <summary>
@@ -601,7 +610,7 @@ public static partial class Config
         /// <summary>
         /// 正版登录方式。
         /// </summary>
-        [ConfigItem<int>("LoginMsAuthType", 1)] public partial int LoginMsAuthType { get; set; }
+        [ConfigItem<MicrosoftLoginMethod>("LoginMsAuthType", MicrosoftLoginMethod.DeviceCode)] public partial MicrosoftLoginMethod MsLoginMethod { get; set; }
     }
 
     /// <summary>
