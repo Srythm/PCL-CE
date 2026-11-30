@@ -123,18 +123,20 @@ public sealed class ScaffoldingClient(string host, int scfPort, string playerNam
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
 
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(15));
                 _heartbeatTimer.Start();
-                await SendRequestAsync(_playerPingRequest, ct).ConfigureAwait(false);
+                await SendRequestAsync(_playerPingRequest, timeout.Token).ConfigureAwait(false);
                 _heartbeatTimer.Stop();
 
                 var letancy = _heartbeatTimer.ElapsedMilliseconds;
                 _heartbeatTimer.Reset();
 
-                PlayerList = await SendRequestAsync(new GetPlayerProfileListRequest(), ct).ConfigureAwait(false);
+                PlayerList = await SendRequestAsync(new GetPlayerProfileListRequest(), timeout.Token).ConfigureAwait(false);
 
                 Heartbeat?.Invoke(PlayerList, letancy);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
             }
@@ -196,28 +198,14 @@ public sealed class ScaffoldingClient(string host, int scfPort, string playerNam
         _state = ClientState.Disposing;
 
 
-        await CastAndDispose(_srLock).ConfigureAwait(false);
-        if (_tcpClient is not null) await CastAndDispose(_tcpClient).ConfigureAwait(false);
         if (_heartbeatCts is not null)
-        {
             await _heartbeatCts.CancelAsync().ConfigureAwait(false);
-            await CastAndDispose(_heartbeatCts).ConfigureAwait(false);
-        }
 
+        _tcpClient?.Dispose();
         if (_heartbeatTask is not null)
-        {
             await _heartbeatTask.ConfigureAwait(false);
-            await CastAndDispose(_heartbeatTask).ConfigureAwait(false);
-        }
 
-        return;
-
-        static async ValueTask CastAndDispose(IDisposable resource)
-        {
-            if (resource is IAsyncDisposable resourceAsyncDisposable)
-                await resourceAsyncDisposable.DisposeAsync().ConfigureAwait(false);
-            else
-                resource.Dispose();
-        }
+        _heartbeatCts?.Dispose();
+        _srLock.Dispose();
     }
 }

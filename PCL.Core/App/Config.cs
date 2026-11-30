@@ -158,6 +158,8 @@ public static partial class Config
         /// </summary>
         [ConfigItem<string>("LinkRelayServer", "")] public partial string CustomRelayServer { get; set; }
 
+        [ConfigItem<bool>("LinkSelfHostedPublicNodes", true)] public partial bool UseSelfHostedPublicNodes { get; set; }
+
         /// <summary>
         /// 传输协议优先策略。
         /// </summary>

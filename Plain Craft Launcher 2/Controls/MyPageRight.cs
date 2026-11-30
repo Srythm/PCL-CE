@@ -754,7 +754,7 @@ public class MyPageRight : AdornerDecorator
     {
         if (!ignoreInvisibility && element.Visibility == Visibility.Collapsed)
             return;
-        if (element is MyCard or MyHint or MyExtraTextButton or TextBlock or MyTextButton)
+        if (element is MyCard or MyHint or MyExtraTextButton or TextBlock or MyTextButton or MyButton { AnimateWithPage: true })
         {
             allControls.Add(element);
         }

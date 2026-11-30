@@ -23,6 +23,10 @@ public partial class PageSetupGameLinkViewModel : ViewModelBase
 
     [ObservableProperty] private string _linkUsername = Config.Link.Username;
 
+    [ObservableProperty] private string _customNodes = Config.Link.CustomRelayServer;
+
+    [ObservableProperty] private bool _usePublicNodes = Config.Link.UseSelfHostedPublicNodes;
+
     [ObservableProperty] private bool _netTestEnabled = true;
 
     [ObservableProperty] private string _netTestButtonText = Lang.Text("Setup.GameLink.NetworkTest.Start");
@@ -75,6 +79,8 @@ public partial class PageSetupGameLinkViewModel : ViewModelBase
     public void Reload()
     {
         LinkUsername = Config.Link.Username;
+        CustomNodes = Config.Link.CustomRelayServer;
+        UsePublicNodes = Config.Link.UseSelfHostedPublicNodes;
         LatencyFirstMode = Config.Link.UseLatencyFirstMode;
         PreferProtocolIndex = (int)Config.Link.ProtocolPreference;
         TryPunchSym = Config.Link.TryPunchSym;

@@ -113,6 +113,8 @@ public partial class MyButton
     }
 
     // 声明
+    public bool AnimateWithPage { get; set; }
+
     public event ClickEventHandler? Click;
 
     private string GetBorderBrushResourceKey()

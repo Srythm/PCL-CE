@@ -54,7 +54,7 @@ public sealed class LobbyController
     /// <returns>Created <see cref="ScaffoldingClientEntity"/>.</returns>
     public async Task<ScaffoldingClientEntity?> LaunchClientAsync(string username, string code, CancellationToken ct = default)
     {
-        if (!await _SendTelemetryAsync(false).ConfigureAwait(false))
+        if (UsesUpstreamServices && !await _SendTelemetryAsync(false).ConfigureAwait(false))
         {
             return null;
         }
@@ -66,28 +66,15 @@ public sealed class LobbyController
 
             ScfClientEntity = scfEntity;
 
-            await scfEntity.Client.ConnectAsync().ConfigureAwait(false);
+            await scfEntity.Client.ConnectAsync(ct).ConfigureAwait(false);
 
-            var port = await scfEntity.Client.SendRequestAsync(new GetServerPortRequest()).ConfigureAwait(false);
+            var port = await scfEntity.Client.SendRequestAsync(new GetServerPortRequest(), ct).ConfigureAwait(false);
 
-            var hostname = string.Empty;
-
-            while (scfEntity.Client.PlayerList is null)
-            {
-                await Task.Delay(800).ConfigureAwait(false);
-            }
-
-            foreach (var profile in scfEntity.Client.PlayerList)
-            {
-                if (profile.Kind == PlayerKind.HOST)
-                {
-                    hostname = profile.Name;
-                    LogWrapper.Debug($"大厅创建者的用户名: {hostname}");
-                }
-            }
-
+            var players = await scfEntity.Client.SendRequestAsync(new GetPlayerProfileListRequest(), ct)
+                .ConfigureAwait(false);
+            var hostname = players.FirstOrDefault(profile => profile.Kind == PlayerKind.HOST)?.Name;
             var localPort = await scfEntity.EasyTier
-                .AddPortForwardAsync(scfEntity.HostInfo.Ip, port)
+                .AddPortForwardAsync(scfEntity.HostInfo.Ip, port, ct)
                 .ConfigureAwait(false);
             var desc = hostname.IsNullOrWhiteSpace()
                 ? string.Empty
@@ -146,7 +133,7 @@ public sealed class LobbyController
     /// </remarks>
     public async Task<ScaffoldingServerEntity?> LaunchServerAsync(string username, int port)
     {
-        if (!await _SendTelemetryAsync(true).ConfigureAwait(false))
+        if (UsesUpstreamServices && !await _SendTelemetryAsync(true).ConfigureAwait(false))
         {
             return null;
         }
@@ -190,6 +177,8 @@ public sealed class LobbyController
     {
         McForward?.Stop();
         McBroadcast?.Stop();
+        McForward = null;
+        McBroadcast = null;
         try
         {
             if (ScfClientEntity is not null)
@@ -281,10 +270,10 @@ public sealed class LobbyController
                     {
                         if (RequiresLogin)
                         {
-                            LogWrapper.Error("Link", "联机数据发送失败，响应内容: " + result);
+                            LogWrapper.Error("Link", "联机数据发送失败，响应内容不符合预期");
                             return false;
                         }
-                        LogWrapper.Warn("Link", "联机数据发送失败，跳过发送，响应内容: " + result);
+                        LogWrapper.Warn("Link", "联机数据发送失败，跳过发送，响应内容不符合预期");
                     }
                 }
             }

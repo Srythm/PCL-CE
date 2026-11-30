@@ -1,4 +1,5 @@
 using PCL.Core.App;
+using PCL.Core.Link.Lobby;
 using PCL.Core.ViewModel;
 
 namespace PCL;
@@ -8,10 +9,9 @@ public class PageToolsLeftViewModel : ViewModelBase
 {
     /// <summary>
     ///     联机大厅是否可用。
-    ///     大厅服务器地址由编译期注入的密钥提供，未配置时该入口无法工作，应予以隐藏。
     /// </summary>
     public static bool IsLobbyAvailable =>
-        Secrets.LinkServers.Length > 0 && !string.IsNullOrWhiteSpace(Secrets.LinkServers[0]);
+        LobbyInfoProvider.IsSelfHosted || LobbyInfoProvider.HasUpstreamServers;
 
     public bool IsHiddenPage(bool isGameLinkChecked, bool isTestChecked, bool isForceShow)
     {

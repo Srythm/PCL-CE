@@ -18,6 +18,43 @@ public static partial class GameLink
             return false;
         }
 
+        if (LobbyInfoProvider.IsSelfHosted)
+        {
+            if (!LobbyInfoProvider.IsValidLocalUsername(LobbyInfoProvider.GetUsername()))
+            {
+                HintService.Show(Hints.Error(Lang.Text("Tools.GameLink.SelfHosted.InvalidNickname")));
+                return false;
+            }
+        }
+        else if (!UpstreamAccountPrecheck())
+        {
+            return false;
+        }
+
+        if (ETController.Precheck() == 1)
+        {
+            HintService.Show(Hints.Info(Lang.Text("Link.Mod.DownloadingDeps")));
+            DownloadEasyTier();
+            return false;
+        }
+
+        if (dlEasyTierLoader is not null)
+            switch (dlEasyTierLoader.State)
+            {
+                case LoadState.Loading:
+                    HintService.Show(Hints.Info(Lang.Text("Link.Mod.EasyTierNotReady")));
+                    return false;
+                case LoadState.Failed or LoadState.Aborted:
+                    HintService.Show(Hints.Info(Lang.Text("Link.Mod.DownloadingEasyTier")));
+                    DownloadEasyTier();
+                    return false;
+            }
+
+        return true;
+    }
+
+    private static bool UpstreamAccountPrecheck()
+    {
         if (ProfileService.Current is not null)
             if (ProfileService.Current.UserName.Contains('|'))
             {
@@ -82,25 +119,6 @@ public static partial class GameLink
             HintService.Show(Hints.Error(Lang.Text("Link.Mod.UsernameOrLogin")));
             return false;
         }
-
-        if (ETController.Precheck() == 1)
-        {
-            HintService.Show(Hints.Info(Lang.Text("Link.Mod.DownloadingDeps")));
-            DownloadEasyTier();
-            return false;
-        }
-
-        if (dlEasyTierLoader is not null)
-            switch (dlEasyTierLoader.State)
-            {
-                case LoadState.Loading:
-                    HintService.Show(Hints.Info(Lang.Text("Link.Mod.EasyTierNotReady")));
-                    return false;
-                case LoadState.Failed or LoadState.Aborted:
-                    HintService.Show(Hints.Info(Lang.Text("Link.Mod.DownloadingEasyTier")));
-                    DownloadEasyTier();
-                    return false;
-            }
 
         return true;
     }

@@ -46,18 +46,18 @@ public static class LobbyCodeGenerator
         var randomValue = _GetSecureRandomUInt128();
         var valueInRange = randomValue % _EncodingMaxValue;
         var remainder = valueInRange % 7;
-        var validValue = randomValue - remainder;
+        var validValue = valueInRange - remainder;
 
         return _Encode(validValue);
     }
 
-    public static bool TryParse(string input, [NotNullWhen(true)] out LobbyInfo? roomInfo)
+    public static bool TryParse(string? input, [NotNullWhen(true)] out LobbyInfo? roomInfo)
     {
         roomInfo = null;
 
-        if (string.IsNullOrWhiteSpace(input) ||
-            !input.StartsWith(FullCodePrefix, StringComparison.Ordinal) ||
-            input.Length != 21)
+        input = input?.Trim();
+        if (input is null || input.Length != CodeLength ||
+            !input.StartsWith(FullCodePrefix, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -69,9 +69,9 @@ public static class LobbyCodeGenerator
         for (var i = 0; i < payloadSpan.Length; i++)
         {
             var ch = payloadSpan[i];
-            if (ch == '-')
+            if (i is 4 or 9 or 14)
             {
-                if (i != 4 && i != 9 && i != 14)
+                if (ch != '-')
                 {
                     return false;
                 }
@@ -79,8 +79,7 @@ public static class LobbyCodeGenerator
                 continue;
             }
 
-            if (valueIndex >= DataLength ||
-                !_CharToValueMap.TryGetValue(char.ToUpperInvariant(ch), out var charValue))
+            if (!char.IsAscii(ch) || !_CharToValueMap.TryGetValue(char.ToUpperInvariant(ch), out var charValue))
             {
                 return false;
             }
@@ -104,13 +103,7 @@ public static class LobbyCodeGenerator
             return false;
         }
 
-        var networkNamePayload = payloadSpan[..9];
-        var networkSecretPayload = payloadSpan[10..];
-
-        roomInfo = new LobbyInfo(
-            string.Concat(FullCodePrefix, payloadSpan).ToUpperInvariant(),
-            string.Concat(NetworkNamePrefix, networkNamePayload),
-            networkSecretPayload.ToString());
+        roomInfo = _Encode(value);
 
         return true;
     }

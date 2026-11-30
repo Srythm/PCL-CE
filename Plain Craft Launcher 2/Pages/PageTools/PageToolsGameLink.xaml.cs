@@ -1,3 +1,4 @@
+using PCL.Core.Link.Scaffolding;
 ﻿using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Windows;
@@ -38,6 +39,16 @@ public partial class PageToolsGameLink : IPageView
         InitializeComponent();
         DataContext = _vm;
         DialogServiceInstaller.Install(_vm);
+        BtnNatayarkUserName.Visibility = LobbyInfoProvider.IsSelfHosted ? Visibility.Collapsed : Visibility.Visible;
+        BtnLocalNickname.Visibility = LobbyInfoProvider.IsSelfHosted ? Visibility.Visible : Visibility.Collapsed;
+        HintRoomCode.Visibility = BtnLocalNickname.Visibility;
+        PanUpstreamLinks.Visibility = BtnNatayarkUserName.Visibility;
+        if (LobbyInfoProvider.IsSelfHosted)
+        {
+            PanLobbyActions.HorizontalAlignment = HorizontalAlignment.Left;
+            BtnNatTest.Margin = new Thickness(0, 0, 12, 0);
+            HintAnnounce.MaxHeight = double.PositiveInfinity;
+        }
         LoaderInit();
         Loaded += (_, _) => RefreshOnNavigate();
         Unloaded += (_, _) => _refreshed = false;
@@ -80,7 +91,7 @@ public partial class PageToolsGameLink : IPageView
         LobbyService.OnServerStarted += OnServerStartedHandler;
         LobbyService.OnServerException += OnServerExceptionHandler;
 
-        if (lobbyAnnouncementLoader is null)
+        if (LobbyInfoProvider.UsesUpstreamServices && lobbyAnnouncementLoader is null)
         {
             var loaders = new List<Loading.LoaderBase>();
             loaders.Add(new Loading.LoaderTask<int, int>(Lang.Text("Link.Mod.Task.InitLobbyUi"), _ => Common.RunInUi(() =>
@@ -118,6 +129,15 @@ public partial class PageToolsGameLink : IPageView
 
     public async void Reload()
     {
+        if (LobbyInfoProvider.IsSelfHosted)
+        {
+            _vm.HintAnnounceVisibility = Visibility.Visible;
+            HintAnnounce.Theme = MyHint.Themes.Blue;
+            _vm.HintAnnounceText = Lang.Text("Tools.GameLink.SelfHosted.Intro");
+            await LobbyService.InitializeAsync();
+            return;
+        }
+
         _vm.HintAnnounceVisibility = Visibility.Visible;
         _vm.HintAnnounceText = Lang.Text("Tools.GameLink.Loading.ConnectingServer");
         HintAnnounce.Theme = MyHint.Themes.Blue;
@@ -148,6 +168,8 @@ public partial class PageToolsGameLink : IPageView
         _vm.EulaStopEnabled = false;
         try
         {
+            if (LobbyInfoProvider.IsSelfHosted) return;
+
             if ((await _vm.Dialog.ShowAsync(new TextDialogRequest
             {
                 Title = Lang.Text("Tools.GameLink.Eula.RevokeTitle"),
@@ -219,12 +241,14 @@ public partial class PageToolsGameLink : IPageView
         {
             _vm.FinishQualityText = Lang.Text("Tools.GameLink.Finish.Connected");
             _vm.FinishPingText = Lang.Text("Tools.GameLink.Finish.PingMs", latency);
-            _vm.ConnectTypeText = Lang.Text("Tools.GameLink.Finish.Unavailable");
+            if (LobbyInfoProvider.UsesUpstreamServices)
+                _vm.ConnectTypeText = Lang.Text("Tools.GameLink.Finish.Unavailable");
         });
     }
 
-    private void OnUserStopGame()
+    private async void OnUserStopGame()
     {
+        await LobbyService.LeaveLobbyAsync();
         Common.RunInUi(() =>
         {
             CardPlayerList.Title = Lang.Text("Tools.GameLink.Member.ListLoading");
@@ -497,7 +521,7 @@ public partial class PageToolsGameLink : IPageView
 
                 #region 解析基础状态与版本限制
 
-                LobbyInfoProvider.IsLobbyAvailable = (bool)jObj["available"];
+                LobbyInfoProvider.IsUpstreamAvailable = (bool)jObj["available"];
                 LobbyInfoProvider.AllowCustomName = (bool)jObj["allowCustomName"];
                 LobbyInfoProvider.RequiresLogin = (bool)jObj["requireLogin"];
                 LobbyInfoProvider.RequiresRealName = (bool)jObj["requireRealname"];
@@ -511,7 +535,7 @@ public partial class PageToolsGameLink : IPageView
                         _vm.HintAnnounceVisibility = Visibility.Visible;
                         HintAnnounce.Theme = MyHint.Themes.Red;
                         _vm.HintAnnounceText = Lang.Text("Tools.GameLink.Error.UpdateRequired");
-                        LobbyInfoProvider.IsLobbyAvailable = false;
+                        LobbyInfoProvider.IsUpstreamAvailable = false;
                     });
                     return;
                 }
@@ -606,7 +630,7 @@ public partial class PageToolsGameLink : IPageView
             catch (Exception ex)
             {
                 if (!IsCurrentAnnouncementRequest(requestId)) return;
-                LobbyInfoProvider.IsLobbyAvailable = false;
+                LobbyInfoProvider.IsUpstreamAvailable = false;
                 Common.RunInUi(() =>
                 {
                     if (!IsCurrentAnnouncementRequest(requestId)) return;
@@ -763,10 +787,7 @@ public partial class PageToolsGameLink : IPageView
 
     private async void LabNatayarkUserName_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        // If Not IsLobbyAvailable Then
-        // Hint("大厅功能暂不可用，请稍后再试", HintType.Critical)
-        // Exit Sub
-        // End If
+        if (!LobbyInfoProvider.UsesUpstreamServices) return;
 
         try
         {
@@ -815,6 +836,25 @@ public partial class PageToolsGameLink : IPageView
     }
 
     #endregion
+
+    private async void BtnLocalNickname_Click(object sender, MouseButtonEventArgs e)
+    {
+        var result = await _vm.Dialog.ShowAsync(new InputDialogRequest
+        {
+            Title = Lang.Text("Tools.GameLink.SelfHosted.Nickname"),
+            Content = Config.Link.Username
+        });
+        if (!result.IsConfirmed) return;
+
+        var nickname = result.InputText?.Trim();
+        if (!LobbyInfoProvider.IsValidLocalUsername(nickname))
+        {
+            HintService.Show(Hints.Error(Lang.Text("Tools.GameLink.SelfHosted.InvalidNickname")));
+            return;
+        }
+
+        Config.Link.Username = nickname!;
+    }
 
     // 网络测试功能
     private async void BtnNetTest_Click(object sender, MouseButtonEventArgs e)
@@ -927,7 +967,8 @@ public partial class PageToolsGameLink : IPageView
             _vm.PlayerRows.Clear();
             _vm.ConnectUserNameText = username;
             _vm.ConnectUserTypeText = Lang.Text("Tools.GameLink.Finish.Host");
-            _vm.FinishIdText = LobbyService.CurrentLobbyCode;
+            _vm.FinishIdText = string.Empty;
+            _vm.FinishQualityText = Lang.Text("Tools.GameLink.Finish.Connecting");
             _vm.FinishCopyIpVisibility = Visibility.Collapsed;
             _vm.CreateEnabled = true;
             _vm.FinishExitText = Lang.Text("Tools.GameLink.Finish.CloseLobby");
@@ -951,9 +992,13 @@ public partial class PageToolsGameLink : IPageView
         if (!GameLink.LobbyPrecheck())
             return;
 
-        Common.Log("Start to join lobby.");
+        if (!LobbyCodeGenerator.TryParse(_vm.JoinLobbyId, out var room))
+        {
+            HintService.Show(Hints.Error(Lang.Text("Link.Lobby.InvalidCodeFormat")));
+            return;
+        }
 
-        var id = _vm.JoinLobbyId;
+        var id = room.FullCode;
         var username = LobbyInfoProvider.GetUsername();
 
         Common.RunInUi(() =>
@@ -967,24 +1012,34 @@ public partial class PageToolsGameLink : IPageView
             _vm.ConnectUserNameText = username;
             _vm.ConnectUserTypeText = Lang.Text("Tools.GameLink.Finish.Guest");
             _vm.FinishIdText = id;
+            _vm.FinishExitText = Lang.Text("Tools.GameLink.Finish.Exit");
+            _vm.FinishQualityText = Lang.Text(LobbyInfoProvider.IsSelfHosted
+                ? "Tools.GameLink.SelfHosted.WaitingForHost"
+                : "Tools.GameLink.Finish.Connecting");
             _vm.FinishCopyIpVisibility = Visibility.Visible;
             CurrentSubpage = Subpages.PanFinish;
         });
 
         var res = await LobbyService.JoinLobbyAsync(id, username).ConfigureAwait(true);
 
-        if (!res)
-            Common.RunInUi(() =>
-            {
-                CardPlayerList.Title = Lang.Text("Tools.GameLink.Member.ListLoading");
-                _vm.PlayerRows.Clear();
-                CurrentSubpage = Subpages.PanSelect;
-            });
+        if (res)
+        {
+            _vm.JoinLobbyId = string.Empty;
+            _vm.FinishQualityText = Lang.Text("Tools.GameLink.Finish.Connected");
+            _vm.FinishExitText = Lang.Text("Tools.GameLink.Finish.Exit");
+            if (LobbyInfoProvider.IsSelfHosted)
+                _vm.ConnectTypeText = Lang.Text("Tools.GameLink.SelfHosted.Direct");
+        }
+        else
+        {
+            _vm.PlayerRows.Clear();
+            CurrentSubpage = Subpages.PanSelect;
+        }
     }
 
     private void TextJoinLobbyId_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
+        if (e.Key == Key.Enter && CurrentSubpage == Subpages.PanSelect)
             BtnJoin_Click(sender, null);
     }
 
@@ -1087,9 +1142,10 @@ public partial class PageToolsGameLink : IPageView
                 IsWarn = true
             })).IsConfirmed)
             {
+                _vm.FinishExitText = Lang.Text("Tools.GameLink.SelfHosted.Leaving");
+                await LobbyService.LeaveLobbyAsync().ConfigureAwait(true);
                 CurrentSubpage = Subpages.PanSelect;
                 _vm.FinishExitText = Lang.Text("Tools.GameLink.Finish.Exit");
-                await LobbyService.LeaveLobbyAsync().ConfigureAwait(true);
             }
         }
         catch (Exception ex)
@@ -1144,10 +1200,12 @@ public partial class PageToolsGameLink : IPageView
             if (field == value)
                 return;
             field = value;
+            if (value == Subpages.PanSelect)
+                _vm.FinishIdText = string.Empty;
             Common.Log("[Link] 子页面更改为 " + Common.GetStringFromEnum(value));
             PageOnContentExit();
         }
-    } = States.Link.LinkEula ? Subpages.PanSelect : Subpages.PanEula;
+    } = LobbyInfoProvider.IsSelfHosted || States.Link.LinkEula ? Subpages.PanSelect : Subpages.PanEula;
 
     private void PageLinkLobby_OnPageEnter()
     {

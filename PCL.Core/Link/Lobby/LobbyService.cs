@@ -29,8 +29,8 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
 {
     private static readonly LobbyController _LobbyController = new();
     private static CancellationTokenSource _lobbyCts = new();
+    private static readonly SemaphoreSlim _RoomOperation = new(1);
 
-    private static Task? _discoveringTask;
     private static CancellationTokenSource _discoveringCts = new();
 
     private static readonly Timer _ServerGameWatcher =
@@ -38,6 +38,7 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
 
     private static bool _isGameWatcherRunnable = false;
     private static int _isLeaving;
+    private static volatile bool _isStopping;
 
     /// <summary>
     /// Current lobby state.
@@ -110,30 +111,33 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
     /// <inheritdoc />
     public override void Stop()
     {
-        _lobbyCts.Cancel();
-        _LobbyController.CloseAsync().GetAwaiter().GetResult();
+        _isStopping = true;
         _ServerGameWatcher.Dispose();
-        _lobbyCts.Dispose();
 
-        _discoveringCts.Cancel();
-        if (_discoveringTask is not null)
+        _lobbyCts.Cancel();
+        _RoomOperation.Wait();
+        try
         {
-            Task.WhenAll(_discoveringTask);
-            _discoveringTask.Dispose();
+            _discoveringCts.Cancel();
+            _CloseRoomAsync().GetAwaiter().GetResult();
+            _lobbyCts.Dispose();
+            _discoveringCts.Dispose();
         }
-
-        _discoveringCts.Dispose();
+        finally
+        {
+            _RoomOperation.Release();
+        }
     }
 
     private static bool _IsEasyTierCoreFileNotExist() =>
-        !File.Exists(Path.Combine(EasyTierMetadata.EasyTierFilePath, "easytier-core.exe")) &&
-        !File.Exists(Path.Combine(EasyTierMetadata.EasyTierFilePath, "Packet.dll")) &&
+        !File.Exists(Path.Combine(EasyTierMetadata.EasyTierFilePath, "easytier-core.exe")) ||
+        !File.Exists(Path.Combine(EasyTierMetadata.EasyTierFilePath, "Packet.dll")) ||
         !File.Exists(Path.Combine(EasyTierMetadata.EasyTierFilePath, "easytier-cli.exe"));
 
 
     public static async Task InitializeAsync()
     {
-        if (CurrentState is not LobbyState.Idle && CurrentState is not LobbyState.Error)
+        if (_isStopping || CurrentState is not (LobbyState.Idle or LobbyState.Error))
         {
             return;
         }
@@ -151,20 +155,23 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
                 LogWrapper.Info("LobbyService", "EasyTier files check completed.");
             }
 
-            // refresh naid token
-            var naidRefreshToken = States.Link.NaidRefreshToken;
-            if (!string.IsNullOrWhiteSpace(naidRefreshToken))
+            if (LobbyInfoProvider.UsesUpstreamServices)
             {
-                var expTime = States.Link.NaidRefreshExpireTime;
-                if (!string.IsNullOrWhiteSpace(expTime) &&
-                    Convert.ToDateTime(expTime).CompareTo(DateTime.Now) < 0)
+                // refresh naid token
+                var naidRefreshToken = States.Link.NaidRefreshToken;
+                if (!string.IsNullOrWhiteSpace(naidRefreshToken))
                 {
-                    States.Link.NaidRefreshToken = string.Empty;
-                    HintWrapper.Show(Lang.Text("Tools.GameLink.Natayark.TokenExpired"), HintTheme.Error);
-                }
-                else
-                {
-                    await NatayarkProfileManager.GetNaidDataAsync(naidRefreshToken, true).ConfigureAwait(false);
+                    var expTime = States.Link.NaidRefreshExpireTime;
+                    if (!string.IsNullOrWhiteSpace(expTime) &&
+                        Convert.ToDateTime(expTime).CompareTo(DateTime.Now) < 0)
+                    {
+                        States.Link.NaidRefreshToken = string.Empty;
+                        HintWrapper.Show(Lang.Text("Tools.GameLink.Natayark.TokenExpired"), HintTheme.Error);
+                    }
+                    else
+                    {
+                        await NatayarkProfileManager.GetNaidDataAsync(naidRefreshToken, true).ConfigureAwait(false);
+                    }
                 }
             }
 
@@ -186,7 +193,7 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
     /// </summary>
     public static async Task DiscoverWorldAsync()
     {
-        if (_discoveringCts.IsCancellationRequested)
+        if (_isStopping || _discoveringCts.IsCancellationRequested)
         {
             return;
         }
@@ -196,10 +203,13 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
             return;
         }
 
+        var discoveryToken = _discoveringCts.Token;
         _SetState(LobbyState.Discovering);
         await _RunInUiAsync(() => DiscoveredWorlds.Clear()).ConfigureAwait(false);
 
-        _discoveringTask = Task.Run(async () =>
+        if (discoveryToken.IsCancellationRequested) return;
+
+        _ = Task.Run(async () =>
         {
             var recordedPorts = new ConcurrentSet<int>();
             using var listener = new BroadcastListener();
@@ -209,7 +219,8 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
                 if (!recordedPorts.TryAdd(info.Address.Port)) return;
 
                 using var pinger = McPingServiceFactory.CreateService(new IPEndPoint(IPAddress.Loopback, info.Address.Port));
-                using var cts = new CancellationTokenSource(2000);
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(discoveryToken);
+                cts.CancelAfter(2000);
 
                 try
                 {
@@ -224,8 +235,14 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
                         pingRes.Description,
                         pingRes.Version.Name,
                         info.Address.Port);
-                    await _RunInUiAsync(() => DiscoveredWorlds.Add(new FoundWorld(worldName, info.Address.Port)))
-                        .ConfigureAwait(false);
+                    await _RunInUiAsync(() =>
+                    {
+                        if (!discoveryToken.IsCancellationRequested)
+                            DiscoveredWorlds.Add(new FoundWorld(worldName, info.Address.Port));
+                    }).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (discoveryToken.IsCancellationRequested)
+                {
                 }
                 catch (Exception ex)
                 {
@@ -235,15 +252,25 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
 
             listener.OnReceive += handler;
             listener.Start();
-            await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-            listener.OnReceive -= handler;
-        }, _discoveringCts.Token);
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), discoveryToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (discoveryToken.IsCancellationRequested)
+            {
+            }
+            finally
+            {
+                listener.OnReceive -= handler;
+            }
+        }, discoveryToken);
 
-        _SetState(LobbyState.Initialized);
+        if (CurrentState == LobbyState.Discovering)
+            _SetState(LobbyState.Initialized);
     }
 
     private static bool _NotHaveNaid() =>
-        LobbyInfoProvider.RequiresLogin &&
+        LobbyInfoProvider.UsesUpstreamServices && LobbyInfoProvider.RequiresLogin &&
         string.IsNullOrWhiteSpace(NatayarkProfileManager.NaidProfile.AccessToken);
 
     /// <summary>
@@ -253,49 +280,85 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
     /// <param name="username">Player name.</param>
     public static async Task<bool> CreateLobbyAsync(int port, string username)
     {
+        if (!await _RoomOperation.WaitAsync(0).ConfigureAwait(false)) return false;
+
+        try
+        {
+            if (!CanStartRoom(username)) return false;
+
+            if (port is < 1 or > 65535)
+            {
+                HintWrapper.Show(Lang.Text("Tools.GameLink.Create.NotMcPort"), HintTheme.Error);
+                return false;
+            }
+
+            _SetState(LobbyState.Creating);
+            await _discoveringCts.CancelAsync().ConfigureAwait(false);
+            if (LobbyInfoProvider.IsSelfHosted && !await LobbyController.IsHostInstanceAvailableAsync(port).ConfigureAwait(false))
+            {
+                HintWrapper.Show(Lang.Text("Tools.GameLink.Create.NotMcPort"), HintTheme.Error);
+                await _CloseRoomAsync().ConfigureAwait(false);
+                return false;
+            }
+
+            _lobbyCts.Token.ThrowIfCancellationRequested();
+            CurrentUserName = username;
+            var serverEntity = await _LobbyController.LaunchServerAsync(username, port).ConfigureAwait(false);
+            if (serverEntity is null)
+            {
+                HintWrapper.Show(Lang.Text("Link.Lobby.CreateRoomFailed"), HintTheme.Error);
+                await _CloseRoomAsync().ConfigureAwait(false);
+                return false;
+            }
+
+            _lobbyCts.Token.ThrowIfCancellationRequested();
+            CurrentLobbyCode = serverEntity.EasyTier.Lobby.FullCode;
+            serverEntity.Server.ServerStopped += _ClientOnServerShutDown;
+            serverEntity.Server.PlayerProfilePing += _ServerOnPlayerPing;
+            serverEntity.Server.ServerStarted += _ServerOnServerStarted;
+            serverEntity.Server.ServerException += _ServerOnServerException;
+            serverEntity.EasyTier.EasyTierProcessExisted += _OnEasyTierExited;
+            if (serverEntity.EasyTier.HasExited)
+                throw new InvalidOperationException("EasyTier exited during room creation.");
+
+            serverEntity.Server.Start();
+            _SetState(LobbyState.Connected);
+            _isGameWatcherRunnable = true;
+            return true;
+        }
+        catch (OperationCanceledException) when (_lobbyCts.IsCancellationRequested)
+        {
+            await _CloseRoomAsync().ConfigureAwait(false);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            LogWrapper.Error(ex, "LobbyService", "Failed to create lobby.");
+            HintWrapper.Show(Lang.Text("Link.Lobby.CreateLobbyFailed"), HintTheme.Error);
+            await _CloseRoomAsync().ConfigureAwait(false);
+            return false;
+        }
+        finally
+        {
+            _RoomOperation.Release();
+        }
+    }
+
+    private static bool CanStartRoom(string username)
+    {
+        if (_isStopping || Volatile.Read(ref _isLeaving) != 0 || _lobbyCts.IsCancellationRequested ||
+            CurrentState is not (LobbyState.Initialized or LobbyState.Discovering))
+            return false;
+
         if (_NotHaveNaid())
         {
             HintWrapper.Show(Lang.Text("Link.Lobby.LoginRequired"), HintTheme.Error);
             return false;
         }
 
-        await _discoveringCts.CancelAsync().ConfigureAwait(false);
-
-        _SetState(LobbyState.Creating);
-        try
+        if (LobbyInfoProvider.IsSelfHosted && !LobbyInfoProvider.IsValidLocalUsername(username))
         {
-            CurrentUserName = username;
-
-            var serverEntity = await _LobbyController.LaunchServerAsync(username, port).ConfigureAwait(false);
-            if (serverEntity is null)
-            {
-                HintWrapper.Show(Lang.Text("Link.Lobby.CreateRoomFailed"), HintTheme.Error);
-                return false;
-            }
-
-            CurrentLobbyCode = serverEntity.EasyTier.Lobby.FullCode;
-
-            serverEntity.Server.ServerStopped += () => OnServerShutDown?.Invoke();
-            serverEntity.Server.PlayerProfilePing += _ServerOnPlayerPing;
-            serverEntity.Server.ServerStarted += _ServerOnServerStarted;
-            serverEntity.Server.ServerException += _ServerOnServerException;
-            //serverEntity.EasyTier.EasyTierProcessExisted += () =>
-            //{
-            //    OnHint?.Invoke("EasyTierCore异常退出", CoreHintType.Critical);
-            //    OnServerShutDown?.Invoke();
-            //}; this code will be invoked when EasyTier process successfully exited, not in failed state.
-
-            serverEntity.Server.Start();
-
-            _SetState(LobbyState.Connected);
-            _isGameWatcherRunnable = true;
-        }
-        catch (Exception ex)
-        {
-            LogWrapper.Error(ex, "LobbyService", "Failed to create lobby.");
-            HintWrapper.Show(Lang.Text("Link.Lobby.CreateLobbyFailed"), HintTheme.Error);
-            await LeaveLobbyAsync().ConfigureAwait(false);
-
+            HintWrapper.Show(Lang.Text("Tools.GameLink.SelfHosted.InvalidNickname"), HintTheme.Error);
             return false;
         }
 
@@ -323,6 +386,8 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
     {
         _ = _RunInUiAsync(() =>
         {
+            if (CurrentState is not (LobbyState.Creating or LobbyState.Connected)) return;
+
             var currentMachineIds = new HashSet<string>(Players.Select(p => p.MachineId));
             var newMachineIds = new HashSet<string>(players.Select(p => p.MachineId));
             
@@ -365,52 +430,72 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
     /// <param name="username">Current use name.</param>
     public static async Task<bool> JoinLobbyAsync(string lobbyCode, string username)
     {
-        await _discoveringCts.CancelAsync().ConfigureAwait(false);
+        if (!LobbyCodeGenerator.TryParse(lobbyCode, out var room))
+        {
+            HintWrapper.Show(Lang.Text("Link.Lobby.InvalidCodeFormat"), HintTheme.Error);
+            return false;
+        }
 
-        _SetState(LobbyState.Joining);
-
-        LogWrapper.Info("LobbyService", $"Try to join lobby {lobbyCode}");
+        if (!await _RoomOperation.WaitAsync(0).ConfigureAwait(false)) return false;
 
         try
         {
+            if (!CanStartRoom(username)) return false;
+
+            _SetState(LobbyState.Joining);
+            await _discoveringCts.CancelAsync().ConfigureAwait(false);
             CurrentUserName = username;
-            CurrentLobbyCode = lobbyCode;
+            CurrentLobbyCode = room.FullCode;
 
-            var clientEntity = await _LobbyController.LaunchClientAsync(username, lobbyCode, _lobbyCts.Token).ConfigureAwait(false);
-
+            using var connection = CancellationTokenSource.CreateLinkedTokenSource(_lobbyCts.Token);
+            connection.CancelAfter(TimeSpan.FromSeconds(LobbyInfoProvider.IsSelfHosted ? 45 : 300));
+            var clientEntity = await _LobbyController
+                .LaunchClientAsync(username, room.FullCode, connection.Token).ConfigureAwait(false);
             if (clientEntity is null)
-            {
-                throw new InvalidOperationException(
-                    Lang.Text("Link.Lobby.JoinFailed"));
-            }
+                throw new InvalidOperationException("Failed to start the Scaffolding client.");
 
+            connection.Token.ThrowIfCancellationRequested();
             clientEntity.Client.Heartbeat += _ClientOnHeartbeat;
             clientEntity.Client.ServerShuttedDown += _ClientOnServerShutDown;
+            clientEntity.EasyTier.EasyTierProcessExisted += _OnEasyTierExited;
+            if (clientEntity.EasyTier.HasExited)
+                throw new InvalidOperationException("EasyTier exited during room setup.");
 
             _SetState(LobbyState.Connected);
-        }
-        catch (ArgumentException codeEx)
-        {
-            LogWrapper.Error(codeEx, "LobbyService", $"Failed to join lobby {lobbyCode}.");
-            HintWrapper.Show(Lang.Text("Link.Lobby.InvalidCodeFormat"), HintTheme.Error);
-            await LeaveLobbyAsync().ConfigureAwait(false);
-
-            return false;
+            return true;
         }
         catch (OperationCanceledException)
         {
-            return false;
+            if (!_lobbyCts.IsCancellationRequested)
+                HintWrapper.Show(Lang.Text(LobbyInfoProvider.IsSelfHosted
+                    ? "Tools.GameLink.SelfHosted.ConnectionTimeout"
+                    : "Link.Lobby.JoinFailed"), HintTheme.Error);
         }
         catch (Exception ex)
         {
-            LogWrapper.Error(ex, "LobbyService", $"Failed to join lobby {lobbyCode}.");
-            HintWrapper.Show(ex.Message, HintTheme.Error);
-            await LeaveLobbyAsync().ConfigureAwait(false);
-
-            return false;
+            LogWrapper.Error(ex, "LobbyService", "Failed to join lobby.");
+            HintWrapper.Show(Lang.Text("Link.Lobby.JoinFailed"), HintTheme.Error);
+        }
+        finally
+        {
+            try
+            {
+                if (CurrentState == LobbyState.Joining)
+                    await _CloseRoomAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                _RoomOperation.Release();
+            }
         }
 
-        return true;
+        return false;
+    }
+
+    private static void _OnEasyTierExited()
+    {
+        HintWrapper.Show(Lang.Text("Tools.GameLink.SelfHosted.ProcessExited"), HintTheme.Error);
+        _ClientOnServerShutDown();
     }
 
     private static void _ClientOnServerShutDown()
@@ -422,6 +507,9 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
     {
         _ = _RunInUiAsync(() =>
         {
+            if (CurrentState != LobbyState.Connected) return;
+
+            OnClientPing?.Invoke(latency);
             var currentMachineIds = new HashSet<string>(Players.Select(p => p.MachineId));
             var newMachineIds = new HashSet<string>(players.Select(p => p.MachineId));
 
@@ -454,7 +542,6 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
                 }
             }
 
-            OnClientPing?.Invoke(latency);
         });
     }
 
@@ -464,50 +551,72 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
     /// </summary>
     public static async Task LeaveLobbyAsync()
     {
-        if (Interlocked.Exchange(ref _isLeaving, 1) == 1)
+        if (_isStopping || CurrentState is not (LobbyState.Creating or LobbyState.Joining or LobbyState.Connected) ||
+            Interlocked.Exchange(ref _isLeaving, 1) == 1)
             return;
 
         try
         {
-            _SetState(LobbyState.Leaving);
-
             await _lobbyCts.CancelAsync().ConfigureAwait(false);
-
-            Players.Clear();
-            CurrentLobbyCode = null;
-            CurrentUserName = null;
-
-            if (_LobbyController.ScfClientEntity?.Client is not null)
+            await _RoomOperation.WaitAsync().ConfigureAwait(false);
+            try
             {
-                _LobbyController.ScfClientEntity.Client.Heartbeat -= _ClientOnHeartbeat;
+                if (CurrentState is LobbyState.Creating or LobbyState.Joining or LobbyState.Connected)
+                    await _CloseRoomAsync().ConfigureAwait(false);
             }
-
-            if (_LobbyController.ScfServerEntity?.Server is not null)
+            finally
             {
-                _LobbyController.ScfServerEntity.Server.PlayerProfilePing -= _ServerOnPlayerPing;
-                _LobbyController.ScfServerEntity.Server.ServerStarted -= _ServerOnServerStarted;
+                _RoomOperation.Release();
             }
-
-            await _LobbyController.CloseAsync().ConfigureAwait(false);
-
-
-            _lobbyCts = new CancellationTokenSource();
-            _SetState(LobbyState.Initialized);
-
-            LogWrapper.Info("LobbyService", "Left lobby and cleaned up resources.");
-
-            _isGameWatcherRunnable = false;
-
-            _discoveringCts = new CancellationTokenSource();
-            _ = DiscoverWorldAsync();
-        }
-        catch (Exception ex)
-        {
-            LogWrapper.Error(ex, "LobbyService", "Failed when leave lobby.");
         }
         finally
         {
-            _isLeaving = 0;
+            Volatile.Write(ref _isLeaving, 0);
+        }
+    }
+
+    private static async Task _CloseRoomAsync()
+    {
+        _SetState(LobbyState.Leaving);
+        _isGameWatcherRunnable = false;
+        try
+        {
+            if (_LobbyController.ScfClientEntity is { } client)
+            {
+                client.Client.Heartbeat -= _ClientOnHeartbeat;
+                client.Client.ServerShuttedDown -= _ClientOnServerShutDown;
+                client.EasyTier.EasyTierProcessExisted -= _OnEasyTierExited;
+            }
+
+            if (_LobbyController.ScfServerEntity is { } server)
+            {
+                server.Server.ServerStopped -= _ClientOnServerShutDown;
+                server.Server.ServerException -= _ServerOnServerException;
+                server.Server.PlayerProfilePing -= _ServerOnPlayerPing;
+                server.Server.ServerStarted -= _ServerOnServerStarted;
+                server.EasyTier.EasyTierProcessExisted -= _OnEasyTierExited;
+            }
+
+            await _LobbyController.CloseAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogWrapper.Error(ex, "LobbyService", "Failed when leaving lobby.");
+        }
+        finally
+        {
+            CurrentLobbyCode = null;
+            CurrentUserName = null;
+            if (!_isStopping)
+            {
+                _ = _RunInUiAsync(Players.Clear);
+                _lobbyCts.Dispose();
+                _lobbyCts = new CancellationTokenSource();
+                _discoveringCts.Dispose();
+                _discoveringCts = new CancellationTokenSource();
+                _SetState(LobbyState.Initialized);
+                _ = DiscoverWorldAsync();
+            }
         }
     }
 
@@ -533,16 +642,16 @@ public class LobbyService() : GeneralService("lobby", "LobbyService")
             return;
         }
 
-        if (_LobbyController.ScfServerEntity is null)
+        if (_LobbyController.ScfServerEntity is not { } server)
         {
             return;
         }
 
-        LobbyController.IsHostInstanceAvailableAsync(_LobbyController.ScfServerEntity.EasyTier.MinecraftPort)
+        LobbyController.IsHostInstanceAvailableAsync(server.EasyTier.MinecraftPort)
             .ContinueWith(async (task) =>
             {
                 var isExist = await task.ConfigureAwait(false);
-                if (!isExist)
+                if (!isExist && _isGameWatcherRunnable && ReferenceEquals(_LobbyController.ScfServerEntity, server))
                 {
                     _isGameWatcherRunnable = false;
                     OnUserStopGame?.Invoke();

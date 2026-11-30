@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Linq;
 using PCL.Core.App;
 using PCL.Core.IO.Net;
 using PCL.Core.IO.Net.SocketForward;
@@ -10,9 +11,30 @@ using PCL.Core.Utils.Exts;
 
 namespace PCL.Core.Link.Lobby;
 
+public enum LobbyMode
+{
+    Upstream,
+    SelfHosted
+}
+
 public static class LobbyInfoProvider
 {
-    public static bool IsLobbyAvailable { get; set; } = false;
+    public static bool HasUpstreamServers => !Array.TrueForAll(Secrets.LinkServers, string.IsNullOrWhiteSpace);
+
+    public static LobbyMode Mode { get; } = ResolveMode(
+        Environment.GetEnvironmentVariable("PCL_LINK_MODE"), Secrets.LinkServers);
+
+    public static bool IsSelfHosted => Mode == LobbyMode.SelfHosted;
+    public static bool UsesUpstreamServices => Mode == LobbyMode.Upstream;
+
+    public static LobbyMode ResolveMode(string? requested, string[] servers) =>
+        string.Equals(requested?.Trim(), "self-hosted", StringComparison.OrdinalIgnoreCase) ||
+        Array.TrueForAll(servers, string.IsNullOrWhiteSpace)
+            ? LobbyMode.SelfHosted
+            : LobbyMode.Upstream;
+
+    public static bool IsUpstreamAvailable { get; set; }
+    public static bool IsLobbyAvailable => IsSelfHosted || IsUpstreamAvailable;
     public static bool AllowCustomName { get; set; } = false;
     public static bool RequiresLogin { get; set; } = true;
     public static bool RequiresRealName { get; set; } = true;
@@ -60,7 +82,7 @@ public static class LobbyInfoProvider
         code = code.Trim().ToUpper();
         if (string.IsNullOrWhiteSpace(code) || code.Length < 9 || !code.IsASCII())
         {
-            LogWrapper.Error("Link", "无效的大厅编号: " + code);
+            LogWrapper.Error("Link", "无效的大厅编号");
             return null;
         }
 
@@ -79,9 +101,9 @@ public static class LobbyInfoProvider
                     Ip = "10.114.51.41"
                 };
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                LogWrapper.Error(ex, "Link", "大厅编号解析失败，可能是无效的 PCL CE 大厅编号: " + code);
+                LogWrapper.Error("Link", "大厅编号解析失败，可能是无效的 PCL CE 大厅编号");
             }
         }
         else // 陶瓦
@@ -89,7 +111,7 @@ public static class LobbyInfoProvider
             var matches = code.RegexSearch(RegexPatterns.TerracottaId);
             if (matches.Count == 0)
             {
-                LogWrapper.Error("Link", "大厅编号解析失败，可能是无效的陶瓦大厅编号: " + code);
+                LogWrapper.Error("Link", "大厅编号解析失败，可能是无效的陶瓦大厅编号");
                 return null;
             }
 
@@ -126,7 +148,13 @@ public static class LobbyInfoProvider
     /// <summary>
     /// 获取用于联机显示的用户名
     /// </summary>
-    public static string? GetUsername() => AllowCustomName
-        ? Config.Link.Username.ReplaceNullOrEmpty(NatayarkProfileManager.NaidProfile.Username)
-        : NatayarkProfileManager.NaidProfile.Username;
+    public static string? GetUsername() => IsSelfHosted
+        ? Config.Link.Username?.Trim()
+        : AllowCustomName
+            ? Config.Link.Username.ReplaceNullOrEmpty(NatayarkProfileManager.NaidProfile.Username)
+            : NatayarkProfileManager.NaidProfile.Username;
+
+    public static bool IsValidLocalUsername(string? username) =>
+        !string.IsNullOrWhiteSpace(username) && !username.Contains('|') &&
+        !username.Any(char.IsControl);
 }

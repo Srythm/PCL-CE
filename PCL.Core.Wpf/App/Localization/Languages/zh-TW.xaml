@@ -3317,6 +3317,19 @@
     <sys:String x:Key="Tools.GameLink.Join.IdHint">編號應該長得像這樣：U/NNNN-AAAA-SSSS-EEEE</sys:String>
     <sys:String x:Key="Tools.GameLink.Join.InvalidText">大廳編號不正確，請檢查後重新輸入</sys:String>
     <sys:String x:Key="Tools.GameLink.Join.Paste">貼上</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.Intro">自建房間透過 EasyTier 直連。可在連線設定中選擇公共節點或設定自有節點以探索對方。</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.Nickname">本機暱稱</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.InvalidNickname">請輸入暱稱，暱稱不能包含豎線或控制字元。</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.CodePrivacy">請私下向受邀玩家分享房間代碼。任何持有代碼的人都可以嘗試加入。</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.WaitingForHost">正在等待房主…</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.Direct">直連</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.Leaving">正在離開…</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.ConnectionTimeout">連線逾時。請確認房主仍在房間內、雙方能存取共同節點，且網路允許直連。</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.ProcessExited">EasyTier 已結束，房間連線已中斷。</sys:String>
+    <sys:String x:Key="Setup.GameLink.SelfHosted.Nodes">自訂探索節點</sys:String>
+    <sys:String x:Key="Setup.GameLink.SelfHosted.NodesHint">多個節點位址請用英文分號分隔</sys:String>
+    <sys:String x:Key="Setup.GameLink.SelfHosted.PublicNodes">使用內建公共節點</sys:String>
+
     <sys:String x:Key="Tools.GameLink.Join.Title">加入大廳</sys:String>
     <sys:String x:Key="Tools.GameLink.Link.Disable">停用連線功能</sys:String>
     <sys:String x:Key="Tools.GameLink.Link.EasyTier">EasyTier 工具官網</sys:String>

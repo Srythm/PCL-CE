@@ -1,7 +1,9 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using PCL.Core.App;
 using PCL.Core.App.Localization;
+using PCL.Core.Link.Lobby;
 
 namespace PCL;
 
@@ -14,6 +16,7 @@ public partial class PageSetupGameLink : IPageView
     {
         InitializeComponent();
         DataContext = _vm;
+        SelfHostedNodes.Visibility = LobbyInfoProvider.IsSelfHosted ? Visibility.Visible : Visibility.Collapsed;
         Loaded += PageSetupLink_Loaded;
         Unloaded += PageSetupLink_Unloaded;
     }
@@ -52,6 +55,12 @@ public partial class PageSetupGameLink : IPageView
         var sender = (MyTextBox)senderRaw;
         if (!Animations.AniExitsAnyControl())
             _vm.SetConfigByTag(sender.Tag?.ToString(), sender.Text);
+    }
+
+    private void PublicNodesChange(object sender, bool user)
+    {
+        if (user)
+            Config.Link.UseSelfHostedPublicNodes = ((MyCheckBox)sender).Checked == true;
     }
 
     private void ComboBoxChange(MyComboBox sender, object e)

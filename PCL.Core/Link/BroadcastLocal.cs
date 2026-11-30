@@ -4,50 +4,37 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using PCL.Core.IO.Net;
+using PCL.Core.Logging;
 
 namespace PCL.Core.Link;
 
 public class BroadcastLocal(string description, int localPort) : IDisposable
 {
-    private Socket? _broadcastSocket;
     private CancellationTokenSource? _cts;
-    private bool _isRunning;
 
     public void Start()
     {
-        if (_isRunning) return;
+        if (_cts is not null) return;
 
         _cts = new CancellationTokenSource();
-        _isRunning = true;
-
-        // 启动 UDP 广播任务
-        _ = Task.Run(() => _RunUdpBroadcastAsync(_cts.Token), _cts.Token);
-
-        Console.WriteLine($"开始向本地 Minecraft 客户端广播，端口: {localPort}");
+        var token = _cts.Token;
+        _ = Task.Run(() => _RunUdpBroadcastAsync(token), token);
     }
 
     public void Stop()
     {
-        if (!_isRunning) return;
+        var cts = Interlocked.Exchange(ref _cts, null);
+        if (cts is null) return;
 
-        _cts?.Cancel();
-        _isRunning = false;
-
-        _broadcastSocket?.CloseGracefully();
-
-        Console.WriteLine("停止向本地 Minecraft 客户端广播");
+        cts.Cancel();
+        cts.Dispose();
     }
 
     private async Task _RunUdpBroadcastAsync(CancellationToken cancellationToken)
     {
         try
         {
-            _broadcastSocket = new Socket(SocketType.Dgram, ProtocolType.Udp)
-            {
-                DualMode = true
-            };
-
+            using var broadcastSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
             var buffer = Encoding.UTF8.GetBytes($"[MOTD]{description}[/MOTD][AD]{localPort}[/AD]");
             // 向本地地址发送，而不是广播地址
             var localEndpoint = new IPEndPoint(IPAddress.Loopback, 4445);
@@ -56,7 +43,7 @@ public class BroadcastLocal(string description, int localPort) : IDisposable
             {
                 try
                 {
-                    await _broadcastSocket.SendToAsync(new ArraySegment<byte>(buffer), SocketFlags.None, localEndpoint);
+                    await broadcastSocket.SendToAsync(buffer, SocketFlags.None, localEndpoint, cancellationToken);
                     await Task.Delay(1500, cancellationToken);
                 }
                 catch (OperationCanceledException)
@@ -65,22 +52,23 @@ public class BroadcastLocal(string description, int localPort) : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"UDP 本地广播错误: {ex.Message}");
+                    LogWrapper.Warn(ex, "Link", "UDP 本地广播失败");
                     await Task.Delay(5000, cancellationToken); // 出错后等待 5 秒再重试
                 }
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
         catch (Exception ex)
         {
-            Console.WriteLine($"UDP 本地广播任务发生错误: {ex.Message}");
+            LogWrapper.Warn(ex, "Link", "UDP 本地广播任务失败");
         }
     }
 
     public void Dispose()
     {
         Stop();
-        _cts?.Dispose();
-        _broadcastSocket.CloseGracefully();
         GC.SuppressFinalize(this);
     }
 }

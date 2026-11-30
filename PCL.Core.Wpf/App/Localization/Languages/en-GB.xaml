@@ -3317,6 +3317,19 @@
     <sys:String x:Key="Tools.GameLink.Join.IdHint">ID should look like: U/NNNN-AAAA-SSSS-EEEE</sys:String>
     <sys:String x:Key="Tools.GameLink.Join.InvalidText">Invalid lobby ID. Please check and enter it again.</sys:String>
     <sys:String x:Key="Tools.GameLink.Join.Paste">Paste</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.Intro">Self-hosted rooms use EasyTier for direct connections. You can choose public or custom nodes for discovery in multiplayer settings.</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.Nickname">Local nickname</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.InvalidNickname">Enter a nickname without vertical bars or control characters.</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.CodePrivacy">Share your room code privately with the people you want to invite. Anyone with the code can attempt to join.</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.WaitingForHost">Waiting for the host…</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.Direct">Direct connection</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.Leaving">Leaving…</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.ConnectionTimeout">Connection timed out. Check that the host is still in the room, both clients can reach a shared node, and the network allows direct connections.</sys:String>
+    <sys:String x:Key="Tools.GameLink.SelfHosted.ProcessExited">EasyTier exited. The room connection has ended.</sys:String>
+    <sys:String x:Key="Setup.GameLink.SelfHosted.Nodes">Custom discovery nodes</sys:String>
+    <sys:String x:Key="Setup.GameLink.SelfHosted.NodesHint">Separate node addresses with semicolons</sys:String>
+    <sys:String x:Key="Setup.GameLink.SelfHosted.PublicNodes">Use built-in public nodes</sys:String>
+
     <sys:String x:Key="Tools.GameLink.Join.Title">Join lobby</sys:String>
     <sys:String x:Key="Tools.GameLink.Link.Disable">Disable lobby</sys:String>
     <sys:String x:Key="Tools.GameLink.Link.EasyTier">EasyTier official website</sys:String>
